@@ -1,0 +1,8 @@
+[project]
+name = "dtln-aec"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "ai-edge-litert>=2.1.5",
+    "soundfile>=0.13.1",
+]
