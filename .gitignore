@@ -1,2 +1,6 @@
 .vscode/
 .idea/
+data/
+train/logs/
+train/outputs/
+train/runs/

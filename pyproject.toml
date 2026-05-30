@@ -4,5 +4,13 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
     "ai-edge-litert>=2.1.5",
+    "huggingface-hub>=1.17.0",
+    "librosa>=0.11.0",
+    "onnxruntime>=1.26.0",
+    "scipy>=1.17.1",
     "soundfile>=0.13.1",
+    "speechmos>=0.0.1.1",
+    "torch @ https://mirrors.aliyun.com/pytorch-wheels/cu130/torch-2.11.0%2Bcu130-cp313-cp313-win_amd64.whl",
+    "torchaudio @ https://mirrors.aliyun.com/pytorch-wheels/cu130/torchaudio-2.11.0%2Bcu130-cp313-cp313-win_amd64.whl",
+    "tqdm>=4.67.3",
 ]
