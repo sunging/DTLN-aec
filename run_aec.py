@@ -20,7 +20,11 @@ import soundfile as sf
 import numpy as np
 import os
 import argparse
-import tensorflow.lite as tflite
+
+try:
+    import tensorflow.lite as tflite
+except ModuleNotFoundError:
+    from ai_edge_litert import interpreter as tflite
 
 # make GPUs invisible
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
