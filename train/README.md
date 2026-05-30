@@ -58,17 +58,34 @@ powershell -ExecutionPolicy Bypass -File train/install_cuda_torch.ps1
 ```
 
 ```powershell
-uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_gpu --epochs 20 --batch-size 8 --device cuda
+uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_v3_gpu --epochs 30 --batch-size 128 --num-workers 4 --device cuda
 ```
 
 Checkpoints are written to `best.pt`, `last.pt`, and stable
 `best_epoch_XXXX.pt` files. `best_checkpoint.txt` points to the best stable
-checkpoint.
+checkpoint. The default `--resume auto` resumes from `last.pt` when present.
+
+Python logging writes to the console and appends to `out-dir/train.log`.
+Progress, average loss, throughput, epoch loss, learning rate, and checkpoint
+events are recorded. The default interval is 10 batches and can be changed:
+
+```powershell
+uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_v3_gpu --epochs 40 --batch-size 128 --num-workers 4 --device cuda --log-every-batches 5
+```
+
+Use `--log-file train/logs/custom.log` to write to a separate log path.
 
 ## Infer audio_samples
 
 ```powershell
 uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_gpu/best.pt --in-dir audio_samples --out-dir train/outputs/half_dtln_gpu_audio_samples --device cuda
+```
+
+For the current sample set, the best AECMOS balance uses 25% of the conservative
+time-mask model and 75% of the stronger-suppression legacy model:
+
+```powershell
+uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_v3_gpu/best.pt --secondary-checkpoint train/runs/half_dtln_full_gpu/best.pt --primary-weight 0.25 --in-dir audio_samples --out-dir train/outputs/half_dtln_blend025_audio_samples --device cuda
 ```
 
 ## Evaluate with AECMOS

@@ -105,5 +105,60 @@ class CompactDTLNAEC(nn.Module):
         return out[..., pad : pad + original_len].clamp(-1.0, 1.0)
 
 
+class LegacyCompactDTLNAEC(CompactDTLNAEC):
+    """Compatibility loader for checkpoints trained before the time-mask stage."""
+
+    def __init__(
+        self,
+        hidden_size: int = 64,
+        num_layers: int = 2,
+        block_len: int = 512,
+        block_shift: int = 128,
+    ) -> None:
+        super().__init__(hidden_size, num_layers, block_len, block_shift)
+        del self.frame_mask
+        self.frame_decoder = nn.Linear(hidden_size, block_len)
+
+    def forward(self, mic: torch.Tensor, lpb: torch.Tensor) -> torch.Tensor:
+        if mic.ndim == 1:
+            mic = mic.unsqueeze(0)
+        if lpb.ndim == 1:
+            lpb = lpb.unsqueeze(0)
+        if mic.shape != lpb.shape:
+            min_len = min(mic.shape[-1], lpb.shape[-1])
+            mic = mic[..., :min_len]
+            lpb = lpb[..., :min_len]
+
+        original_len = mic.shape[-1]
+        pad = self.block_len - self.block_shift
+        mic_pad = F.pad(mic, (pad, pad))
+        lpb_pad = F.pad(lpb, (pad, pad))
+        mic_frames = mic_pad.unfold(-1, self.block_len, self.block_shift)
+        lpb_frames = lpb_pad.unfold(-1, self.block_len, self.block_shift)
+        mic_fft = torch.fft.rfft(mic_frames, n=self.block_len)
+        lpb_fft = torch.fft.rfft(lpb_frames, n=self.block_len)
+        stage1_in = torch.cat((mic_fft.abs(), lpb_fft.abs()), dim=-1)
+        mask, _ = self.stage1(stage1_in)
+        estimated_frames = torch.fft.irfft(mic_fft * self.mask(mask), n=self.block_len)
+        decoded, _ = self.stage2(torch.cat((estimated_frames, lpb_frames), dim=-1))
+        out_frames = self.frame_decoder(decoded)
+        return self._overlap_add(out_frames, mic_pad.shape[-1], pad, original_len)
+
+    def _overlap_add(self, out_frames: torch.Tensor, padded_len: int, pad: int, original_len: int) -> torch.Tensor:
+        out = F.fold(
+            out_frames.transpose(1, 2),
+            output_size=(1, padded_len),
+            kernel_size=(1, self.block_len),
+            stride=(1, self.block_shift),
+        ).squeeze(2).squeeze(1)
+        norm = F.fold(
+            torch.ones_like(out_frames).transpose(1, 2),
+            output_size=(1, padded_len),
+            kernel_size=(1, self.block_len),
+            stride=(1, self.block_shift),
+        ).squeeze(2).squeeze(1)
+        return (out / norm.clamp_min(1.0))[..., pad : pad + original_len].clamp(-1.0, 1.0)
+
+
 def count_parameters(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
