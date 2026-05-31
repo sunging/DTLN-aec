@@ -33,23 +33,73 @@ def infer_talk_type(name: str) -> str | None:
     return None
 
 
-def maybe_aecmos(lpb: Path, mic: Path, enh: Path) -> dict[str, float | str]:
+def audio_segments(
+    lpb: np.ndarray,
+    mic: np.ndarray,
+    enh: np.ndarray,
+    *,
+    window_samples: int,
+    hop_samples: int,
+) -> list[dict[str, np.ndarray]]:
+    length = min(len(lpb), len(mic), len(enh))
+    if length <= window_samples:
+        starts = [0]
+    else:
+        starts = list(range(0, length - window_samples + 1, hop_samples))
+        last_start = length - window_samples
+        if starts[-1] != last_start:
+            starts.append(last_start)
+
+    segments = []
+    for start in starts:
+        end = min(length, start + window_samples)
+        sample = {}
+        for key, audio in (("lpb", lpb), ("mic", mic), ("enh", enh)):
+            chunk = audio[start:end]
+            if len(chunk) < window_samples:
+                chunk = np.pad(chunk, (0, window_samples - len(chunk)))
+            sample[key] = np.clip(chunk, -1.0, 1.0).astype(np.float32)
+        segments.append(sample)
+    return segments
+
+
+def maybe_aecmos(
+    lpb_audio: np.ndarray,
+    mic_audio: np.ndarray,
+    enh_audio: np.ndarray,
+    *,
+    mic_name: str,
+    window_seconds: float,
+    hop_seconds: float,
+) -> dict[str, float | int | str]:
     try:
         from speechmos import aecmos
     except Exception as exc:
         return {"aecmos_status": f"unavailable: {exc}"}
-    talk_type = infer_talk_type(mic.name)
+    talk_type = infer_talk_type(mic_name)
     try:
-        result = aecmos.run(
-            {"lpb": str(lpb), "mic": str(mic), "enh": str(enh)},
+        segments = audio_segments(
+            lpb_audio,
+            mic_audio,
+            enh_audio,
+            window_samples=int(window_seconds * 16000),
+            hop_samples=int(hop_seconds * 16000),
+        )
+        results = aecmos.run(
+            segments,
             sr=16000,
             talk_type=talk_type,
             return_df=False,
         )
+        echo = np.asarray([result["echo_mos"] for result in results], dtype=np.float32)
+        deg = np.asarray([result["deg_mos"] for result in results], dtype=np.float32)
         return {
-            "aecmos_echo": float(result["echo_mos"]),
-            "aecmos_deg": float(result["deg_mos"]),
-            "aecmos_talk_type": result["talk_type"] or "scenarioless",
+            "aecmos_echo": float(np.mean(echo)),
+            "aecmos_echo_min": float(np.min(echo)),
+            "aecmos_deg": float(np.mean(deg)),
+            "aecmos_deg_min": float(np.min(deg)),
+            "aecmos_segments": len(results),
+            "aecmos_talk_type": results[0]["talk_type"] or "scenarioless",
             "aecmos_status": "ok",
         }
     except Exception as exc:
@@ -61,7 +111,13 @@ def main() -> None:
     parser.add_argument("--enh-dir", type=Path, default=Path("train/outputs/half_dtln_audio_samples"))
     parser.add_argument("--ref-dir", type=Path, default=Path("audio_samples"))
     parser.add_argument("--csv", type=Path, default=Path("train/outputs/half_dtln_eval.csv"))
+    parser.add_argument("--aecmos-window-seconds", type=float, default=19.5)
+    parser.add_argument("--aecmos-hop-seconds", type=float, default=19.5)
     args = parser.parse_args()
+    if args.aecmos_window_seconds <= 0 or args.aecmos_hop_seconds <= 0:
+        raise ValueError("AECMOS window and hop seconds must be positive.")
+    if args.aecmos_window_seconds >= 20.0:
+        raise ValueError("AECMOS window seconds must stay below speechmos's 20-second internal limit.")
 
     rows = []
     for enh in sorted(args.enh_dir.rglob("*_torch_half_processed.wav")):
@@ -72,6 +128,7 @@ def main() -> None:
         if not mic.exists() or not lpb.exists():
             continue
         mic_audio = read_mono(mic)
+        lpb_audio = read_mono(lpb)
         enh_audio = read_mono(enh)
         n = min(len(mic_audio), len(enh_audio))
         row: dict[str, float | str] = {
@@ -82,7 +139,16 @@ def main() -> None:
             target_audio = read_mono(target)
             m = min(n, len(target_audio))
             row["si_sdr_vs_existing_processed_db"] = si_sdr_db(enh_audio[:m], target_audio[:m])
-        row.update(maybe_aecmos(lpb, mic, enh))
+        row.update(
+            maybe_aecmos(
+                lpb_audio,
+                mic_audio,
+                enh_audio,
+                mic_name=mic.name,
+                window_seconds=args.aecmos_window_seconds,
+                hop_seconds=args.aecmos_hop_seconds,
+            )
+        )
         rows.append(row)
         print(row)
 
