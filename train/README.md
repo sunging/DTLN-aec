@@ -133,24 +133,42 @@ uv run python -m train.train_torch --data-dir data/full/aec-augmentation-v2 --da
 uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_aug_v2_finetune --init-checkpoint train/runs/half_dtln_aug_v2_mix/best.pt --epochs 8 --batch-size 256 --num-workers 4 --device cuda --lr 0.00005
 ```
 
+Recommended single-model refinement:
+
+```powershell
+uv run python -m train.train_torch --data-dir data/full/aec-augmentation-v2 --out-dir train/runs/single_dtln_h64_aug_v2_refine --init-checkpoint train/runs/half_dtln_aug_v2_adapt/best.pt --resume none --epochs 12 --batch-size 256 --hidden-size 64 --num-workers 4 --device cuda --lr 0.00005
+```
+
 ## Infer audio_samples
 
 ```powershell
 uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_gpu/best.pt --in-dir audio_samples --out-dir train/outputs/half_dtln_gpu_audio_samples --device cuda
 ```
 
-For the current sample set, the best AECMOS balance uses 80% of the
-scenario-balanced v2 adaptation model and 20% of the stronger-suppression
-legacy model:
+Inference always runs one trained checkpoint. Model blending is intentionally
+not supported:
 
 ```powershell
-uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_aug_v2_adapt/best.pt --secondary-checkpoint train/runs/half_dtln_full_gpu/best.pt --primary-weight 0.80 --in-dir audio_samples --out-dir train/outputs/half_dtln_aug_v2_adapt_blend080_audio_samples --device cuda
+uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_aug_v2_adapt/best.pt --in-dir audio_samples --out-dir train/outputs/half_dtln_aug_v2_adapt_audio_samples --device cuda
+```
+
+Run the original 128-unit TFLite model for comparison:
+
+```powershell
+uv run python -m train.infer_tflite128 --in-dir audio_samples --out-dir train/outputs/tflite128_audio_samples
 ```
 
 ## Evaluate with AECMOS
 
 ```powershell
 uv run python -m train.evaluate --enh-dir train/outputs/half_dtln_gpu_audio_samples --ref-dir audio_samples --csv train/outputs/half_dtln_gpu_eval.csv
+```
+
+Evaluate the original 128-unit TFLite baseline with the same segmented AECMOS
+path:
+
+```powershell
+uv run python -m train.evaluate --enh-dir train/outputs/tflite128_audio_samples --enh-suffix _tflite128_processed.wav --ref-dir audio_samples --csv train/outputs/tflite128_segmented_eval.csv
 ```
 
 The evaluator reports AECMOS `echo_mos` and `deg_mos` via `speechmos` when its
