@@ -111,6 +111,7 @@ def main() -> None:
     parser.add_argument("--enh-dir", type=Path, default=Path("train/outputs/half_dtln_audio_samples"))
     parser.add_argument("--ref-dir", type=Path, default=Path("audio_samples"))
     parser.add_argument("--csv", type=Path, default=Path("train/outputs/half_dtln_eval.csv"))
+    parser.add_argument("--enh-suffix", default="_torch_half_processed.wav")
     parser.add_argument("--aecmos-window-seconds", type=float, default=19.5)
     parser.add_argument("--aecmos-hop-seconds", type=float, default=19.5)
     args = parser.parse_args()
@@ -120,8 +121,8 @@ def main() -> None:
         raise ValueError("AECMOS window seconds must stay below speechmos's 20-second internal limit.")
 
     rows = []
-    for enh in sorted(args.enh_dir.rglob("*_torch_half_processed.wav")):
-        mic_name = enh.name.replace("_torch_half_processed.wav", "_mic.wav")
+    for enh in sorted(args.enh_dir.rglob(f"*{args.enh_suffix}")):
+        mic_name = enh.name.removesuffix(args.enh_suffix) + "_mic.wav"
         mic = args.ref_dir / mic_name
         lpb = args.ref_dir / mic_name.replace("_mic.wav", "_lpb.wav")
         target = args.ref_dir / mic_name.replace("_mic.wav", "_processed.wav")
