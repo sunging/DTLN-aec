@@ -75,6 +75,14 @@ After extracting the archives, create expandable supervised mixtures. Increase
 uv run python -m train.generate_augmented_aec --speech-dir data/corpora/LibriSpeech/train-clean-100 --speech-dir data/corpora/LibriSpeech/train-clean-360 --speech-dir data/corpora/aishell-1 --noise-dir data/corpora/musan --rir-dir data/corpora/rirs-noises --out-dir data/full/aec-augmentation --examples 20000
 ```
 
+The generator also creates balanced double-talk, far-end single-talk, and
+near-end single-talk scenarios, near-end room paths, nonlinear echo, and delays
+up to 250 ms. The current expanded dataset was generated with:
+
+```powershell
+uv run python -m train.generate_augmented_aec --speech-dir data/corpora/LibriSpeech/train-clean-100 --speech-dir data/corpora/LibriSpeech/train-clean-360 --speech-dir data/corpora/aishell-1 --noise-dir data/corpora/musan --rir-dir data/corpora/rirs-noises --out-dir data/full/aec-augmentation-v2 --examples 30000 --seed 3105
+```
+
 ## Train
 
 The project locks PyTorch to CUDA 13.0 wheels from the Aliyun mirror, so normal
@@ -115,17 +123,28 @@ uv run python -m train.train_torch --data-dir data/full/aec-augmentation --data-
 uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_aec_finetune --init-checkpoint train/runs/half_dtln_aug_mix/best.pt --epochs 10 --batch-size 128 --num-workers 4 --device cuda --lr 0.0001
 ```
 
+Scenario-balanced v2 adaptation from the staged model:
+
+```powershell
+uv run python -m train.train_torch --data-dir data/full/aec-augmentation-v2 --out-dir train/runs/half_dtln_aug_v2_adapt --init-checkpoint train/runs/half_dtln_aec_finetune/best.pt --epochs 20 --batch-size 256 --num-workers 4 --device cuda --lr 0.0002
+
+uv run python -m train.train_torch --data-dir data/full/aec-augmentation-v2 --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_aug_v2_mix --init-checkpoint train/runs/half_dtln_aug_v2_adapt/best.pt --epochs 12 --batch-size 256 --num-workers 4 --device cuda --lr 0.0001
+
+uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_aug_v2_finetune --init-checkpoint train/runs/half_dtln_aug_v2_mix/best.pt --epochs 8 --batch-size 256 --num-workers 4 --device cuda --lr 0.00005
+```
+
 ## Infer audio_samples
 
 ```powershell
 uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_gpu/best.pt --in-dir audio_samples --out-dir train/outputs/half_dtln_gpu_audio_samples --device cuda
 ```
 
-For the current sample set, the best AECMOS balance uses 25% of the conservative
-time-mask model and 75% of the stronger-suppression legacy model:
+For the current sample set, the best AECMOS balance uses 80% of the
+scenario-balanced v2 adaptation model and 20% of the stronger-suppression
+legacy model:
 
 ```powershell
-uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_v3_gpu/best.pt --secondary-checkpoint train/runs/half_dtln_full_gpu/best.pt --primary-weight 0.25 --in-dir audio_samples --out-dir train/outputs/half_dtln_blend025_audio_samples --device cuda
+uv run python -m train.infer_torch --checkpoint train/runs/half_dtln_aug_v2_adapt/best.pt --secondary-checkpoint train/runs/half_dtln_full_gpu/best.pt --primary-weight 0.80 --in-dir audio_samples --out-dir train/outputs/half_dtln_aug_v2_adapt_blend080_audio_samples --device cuda
 ```
 
 ## Evaluate with AECMOS
@@ -136,4 +155,7 @@ uv run python -m train.evaluate --enh-dir train/outputs/half_dtln_gpu_audio_samp
 
 The evaluator reports AECMOS `echo_mos` and `deg_mos` via `speechmos` when its
 ONNX models are available, plus local ERLE and SI-SDR against existing
-`*_processed.wav` references when present.
+`*_processed.wav` references when present. Long files are split into 19.5
+second windows so the whole recording is scored instead of only the first 20
+seconds. The CSV includes the mean, minimum, and number of AECMOS segments. Use
+`--aecmos-window-seconds` and `--aecmos-hop-seconds` to adjust segmentation.

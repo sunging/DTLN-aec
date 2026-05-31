@@ -41,25 +41,41 @@ def synthesize(
     near_path: Path,
     far_path: Path,
     noise_path: Path,
-    rir_path: Path,
+    echo_rir_path: Path,
+    near_rir_path: Path,
+    scenario: str,
     samples: int,
     rng: np.random.Generator,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     near = segment(read_resampled(near_path), samples, rng)
     far = segment(read_resampled(far_path), samples, rng)
     noise = segment(read_resampled(noise_path), samples, rng)
-    rir = read_resampled(rir_path)
-    rir = rir[: min(len(rir), SAMPLE_RATE)]
-    rir /= np.sqrt(np.sum(rir**2)) + 1e-8
+    echo_rir = read_resampled(echo_rir_path)
+    echo_rir = echo_rir[: min(len(echo_rir), SAMPLE_RATE)]
+    echo_rir /= np.sqrt(np.sum(echo_rir**2)) + 1e-8
+    near_rir = read_resampled(near_rir_path)
+    near_rir = near_rir[: min(len(near_rir), SAMPLE_RATE // 2)]
+    near_rir /= np.sqrt(np.sum(near_rir**2)) + 1e-8
 
     near = scaled(near, 10 ** (rng.uniform(-28, -16) / 20))
     far = scaled(far, 10 ** (rng.uniform(-24, -12) / 20))
-    echo = fftconvolve(far, rir, mode="full")[:samples].astype(np.float32)
+    if rng.random() < 0.65:
+        near = fftconvolve(near, near_rir, mode="full")[:samples].astype(np.float32)
+        near = scaled(near, 10 ** (rng.uniform(-28, -16) / 20))
+    echo = fftconvolve(far, echo_rir, mode="full")[:samples].astype(np.float32)
     echo = scaled(echo, (np.sqrt(np.mean(near**2)) + 1e-8) * 10 ** (rng.uniform(-8, 12) / 20))
+    if rng.random() < 0.35:
+        drive = rng.uniform(1.5, 4.0)
+        echo = np.tanh(drive * echo) / drive
     noise = scaled(noise, (np.sqrt(np.mean(near**2)) + 1e-8) * 10 ** (-rng.uniform(10, 35) / 20))
-    delay = int(rng.uniform(0.0, 0.12) * SAMPLE_RATE)
+    delay = int(rng.uniform(0.0, 0.25) * SAMPLE_RATE)
     if delay:
         echo = np.pad(echo, (delay, 0))[:samples]
+    if scenario == "st":
+        near = np.zeros_like(near)
+    elif scenario == "nst":
+        far = np.zeros_like(far)
+        echo = np.zeros_like(echo)
     mic = near + echo + noise
     peak = max(1.0, float(np.max(np.abs(mic))) / 0.99)
     return mic / peak, far / peak, near / peak
@@ -74,6 +90,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--examples", type=int, default=20000)
     parser.add_argument("--seconds", type=float, default=4.0)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--doubletalk-prob", type=float, default=0.6)
+    parser.add_argument("--farend-singletalk-prob", type=float, default=0.2)
     return parser.parse_args()
 
 
@@ -93,12 +111,21 @@ def main() -> None:
         for index in range(args.examples):
             near_path, far_path = rng.choice(speech, size=2, replace=False)
             noise_path = rng.choice(noise)
-            rir_path = rng.choice(rir)
+            echo_rir_path, near_rir_path = rng.choice(rir, size=2, replace=False)
+            draw = rng.random()
+            if draw < args.doubletalk_prob:
+                scenario = "dt"
+            elif draw < args.doubletalk_prob + args.farend_singletalk_prob:
+                scenario = "st"
+            else:
+                scenario = "nst"
             mic, lpb, near = synthesize(
                 near_path=near_path,
                 far_path=far_path,
                 noise_path=noise_path,
-                rir_path=rir_path,
+                echo_rir_path=echo_rir_path,
+                near_rir_path=near_rir_path,
+                scenario=scenario,
                 samples=samples,
                 rng=rng,
             )
@@ -108,7 +135,15 @@ def main() -> None:
             write_wav(args.out_dir / f"{stem}_near.wav", near)
             writer.write(
                 json.dumps(
-                    {"stem": stem, "near": str(near_path), "far": str(far_path), "noise": str(noise_path), "rir": str(rir_path)},
+                    {
+                        "stem": stem,
+                        "scenario": scenario,
+                        "near": str(near_path),
+                        "far": str(far_path),
+                        "noise": str(noise_path),
+                        "echo_rir": str(echo_rir_path),
+                        "near_rir": str(near_rir_path),
+                    },
                     ensure_ascii=False,
                 )
                 + "\n"
