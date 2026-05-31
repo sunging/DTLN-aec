@@ -48,6 +48,33 @@ multi-threaded `robocopy`:
 powershell -ExecutionPolicy Bypass -File train/sync_from_storage.ps1 -StorageDir Z:\aec-challenge-16k -LocalRawDir data/raw/aec-challenge-16k -ExtractDir data/full/aec-challenge-16k -Threads 16 -Extract
 ```
 
+Additional augmentation corpora stay below the 100 GB training-data budget:
+
+| Corpus | Role | Approx. archive size |
+| --- | --- | ---: |
+| AEC Challenge 16 kHz | supervised baseline | 17 GB |
+| LibriSpeech train-clean-100 + train-clean-360 | English speech | 28 GB |
+| AISHELL-1 | Mandarin speech | 15 GB |
+| MUSAN | noise | 11 GB |
+| RIRS_NOISES | room impulse responses and noise | 1.3 GB |
+
+Download the additional corpora on `storage`, then copy them to the workstation:
+
+```bash
+bash train/storage_download_aug_corpora.sh /mydata/download/corpus/aec-augmentation 3
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File train/sync_aug_corpora_from_storage.ps1 -Jobs 4
+```
+
+After extracting the archives, create expandable supervised mixtures. Increase
+`--examples` without changing the training code:
+
+```powershell
+uv run python -m train.generate_augmented_aec --speech-dir data/corpora/LibriSpeech/train-clean-100 --speech-dir data/corpora/LibriSpeech/train-clean-360 --speech-dir data/corpora/aishell-1 --noise-dir data/corpora/musan --rir-dir data/corpora/rirs-noises --out-dir data/full/aec-augmentation --examples 20000
+```
+
 ## Train
 
 The project locks PyTorch to CUDA 13.0 wheels from the Aliyun mirror, so normal
@@ -74,6 +101,19 @@ uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-
 ```
 
 Use `--log-file train/logs/custom.log` to write to a separate log path.
+
+Recommended staged training:
+
+```powershell
+# Stage 1: learn broad synthetic echo, room, language, and noise variation.
+uv run python -m train.train_torch --data-dir data/full/aec-augmentation --out-dir train/runs/half_dtln_aug_pretrain --epochs 30 --batch-size 128 --num-workers 4 --device cuda
+
+# Stage 2: combine augmentation data with challenge-style supervised data.
+uv run python -m train.train_torch --data-dir data/full/aec-augmentation --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_aug_mix --init-checkpoint train/runs/half_dtln_aug_pretrain/best.pt --epochs 20 --batch-size 128 --num-workers 4 --device cuda
+
+# Stage 3: fine-tune on challenge-style data using a lower learning rate.
+uv run python -m train.train_torch --data-dir data/full/aec-challenge-16k --out-dir train/runs/half_dtln_aec_finetune --init-checkpoint train/runs/half_dtln_aug_mix/best.pt --epochs 10 --batch-size 128 --num-workers 4 --device cuda --lr 0.0001
+```
 
 ## Infer audio_samples
 

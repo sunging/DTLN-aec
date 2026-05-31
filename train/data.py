@@ -123,14 +123,15 @@ def discover_examples(root: Path) -> list[AECExample]:
 class AECDataset(Dataset[dict[str, torch.Tensor]]):
     def __init__(
         self,
-        root: Path,
+        root: Path | list[Path],
         segment_seconds: float = 4.0,
         sample_rate: int = SAMPLE_RATE,
         random_segments: bool = True,
     ) -> None:
-        self.examples = discover_examples(root)
+        roots = [root] if isinstance(root, Path) else root
+        self.examples = [example for item in roots for example in discover_examples(item)]
         if not self.examples:
-            raise ValueError(f"No paired AEC examples found under {root}.")
+            raise ValueError(f"No paired AEC examples found under {roots}.")
         self.segment_samples = int(segment_seconds * sample_rate)
         self.sample_rate = sample_rate
         self.random_segments = random_segments

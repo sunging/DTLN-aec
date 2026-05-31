@@ -73,7 +73,7 @@ def reconstruction_loss(pred: torch.Tensor, target: torch.Tensor, l1: nn.Module)
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train the half-size PyTorch DTLN-AEC model.")
-    parser.add_argument("--data-dir", type=Path, default=Path("data/synthetic"))
+    parser.add_argument("--data-dir", type=Path, action="append", default=None)
     parser.add_argument("--out-dir", type=Path, default=Path("train/runs/half_dtln"))
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=4)
@@ -86,12 +86,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--log-file", type=Path, help="Log path. Defaults to out-dir/train.log.")
     parser.add_argument("--log-level", default="INFO")
     parser.add_argument("--log-every-batches", type=int, default=10)
+    parser.add_argument("--init-checkpoint", type=Path, help="Initialize model weights for a new training stage.")
     parser.add_argument(
         "--resume",
         default="auto",
         help="'auto' resumes from out-dir/last.pt when present, 'none' starts fresh, or pass a checkpoint path.",
     )
     args = parser.parse_args()
+    args.data_dir = args.data_dir or [Path("data/synthetic")]
     return args
 
 
@@ -194,6 +196,10 @@ def main() -> None:
         best_val = float(ckpt.get("best_val", min((row["val_loss"] for row in history), default=float("inf"))))
         start_epoch = int(ckpt.get("epoch", len(history))) + 1
         LOGGER.info("Resumed from %s at epoch %d", resume_path, start_epoch)
+    elif args.init_checkpoint:
+        ckpt = torch.load(args.init_checkpoint, map_location=device, weights_only=False)
+        model.load_state_dict(ckpt["model"])
+        LOGGER.info("Initialized model weights from %s", args.init_checkpoint)
 
     LOGGER.info(
         "dataset train_examples=%d val_examples=%d params=%d device=%s",
